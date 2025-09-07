@@ -1,0 +1,1139 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>急診醫學部 班表處理平台 (v9.2)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', 'Noto Sans TC', sans-serif; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3b82f6; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .grid-auto-fill { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+        .form-input, .form-select { @apply w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500; }
+        .form-section { @apply bg-white p-6 rounded-xl border border-gray-200 shadow-sm; }
+        .tab-button { @apply px-6 py-3 font-semibold text-gray-600 border-b-2 border-transparent hover:bg-gray-100 hover:text-blue-600 transition-all; }
+        .tab-button.active { @apply text-blue-600 border-blue-600; }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-4">
+
+    <div class="w-full max-w-6xl mx-auto">
+        <header class="text-center mb-8">
+            <h1 class="text-2xl md:text-3xl font-bold text-gray-800">急診醫學部 班表處理平台</h1>
+            <p class="text-gray-500 mt-2">v9.2 - 修正所得扣繳明細表產生錯誤</p>
+        </header>
+
+        <!-- Tabbed Interface -->
+        <div class="mb-6 border-b border-gray-200">
+            <nav class="-mb-px flex justify-center space-x-4" aria-label="Tabs">
+                <button class="tab-button active" id="tab-converter" onclick="switchTab('converter')">班表格式轉換</button>
+                <button class="tab-button" id="tab-analyzer" onclick="switchTab('analyzer')">班表薪資分析</button>
+            </nav>
+        </div>
+
+        <!-- Converter Tool -->
+        <div id="content-converter">
+            <div class="w-full mx-auto bg-gray-50 rounded-2xl shadow-lg p-6 md:p-10">
+                <div class="form-section">
+                    <h2 class="text-xl font-bold text-gray-700 text-center mb-4">步驟一：上傳原始班表檔案</h2>
+                     <div class="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg text-sm">
+                        <p class="text-blue-800">本工具將讀取您複雜的原始班表，並自動轉換為薪資分析系統可用的標準格式。</p>
+                    </div>
+                    <div class="flex flex-col items-center justify-center">
+                        <label for="original-file-upload" class="cursor-pointer inline-flex items-center justify-center bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-300">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+                            <span>選擇原始檔案</span>
+                        </label>
+                        <input id="original-file-upload" type="file" class="hidden" accept=".xlsx, .xls">
+                        <p id="original-file-name" class="mt-3 text-sm text-gray-500"></p>
+                    </div>
+                </div>
+
+                <div id="converter-status-container" class="text-center my-6">
+                    <div id="converter-loader" class="loader mx-auto hidden"></div>
+                </div>
+
+                <div id="converter-results" class="hidden mt-8 space-y-6">
+                    <h2 class="text-xl font-bold text-gray-700 text-center">轉換結果</h2>
+                    <div class="grid md:grid-cols-2 gap-6">
+                        <div id="conflict-report" class="form-section hidden p-4">
+                             <h3 class="font-bold text-red-700 mb-2">⚠️ 衝突報告</h3>
+                             <div id="conflict-list" class="text-sm text-red-600 max-h-40 overflow-y-auto"></div>
+                        </div>
+                        <div id="warning-report" class="form-section hidden p-4">
+                            <h3 class="font-bold text-yellow-700 mb-2">🟡 警告訊息</h3>
+                            <div id="warning-list" class="text-sm text-yellow-600 max-h-40 overflow-y-auto"></div>
+                        </div>
+                    </div>
+                    <div class="form-section text-center">
+                         <h3 class="font-bold text-gray-700 mb-4">步驟二：下載轉換後的檔案</h3>
+                         <div class="flex flex-wrap justify-center gap-4">
+                             <button id="download-analysis-btn" class="bg-green-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-green-700 transition-colors duration-300">下載分析用格式 (Excel)</button>
+                             <button id="download-roster-excel-btn" class="bg-blue-500 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-600 transition-colors duration-300">下載日曆班表 (Excel)</button>
+                         </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Analyzer Tool -->
+        <div id="content-analyzer" class="hidden">
+             <div class="w-full mx-auto bg-gray-50 rounded-2xl shadow-lg p-6 md:p-10">
+                <div id="analyzer-placeholder"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // --- Global UI and State Management ---
+        const ui = {};
+        let converterData = {};
+        
+        function switchTab(tabName) {
+            document.getElementById('content-converter').classList.toggle('hidden', tabName !== 'converter');
+            document.getElementById('content-analyzer').classList.toggle('hidden', tabName !== 'analyzer');
+            document.getElementById('tab-converter').classList.toggle('active', tabName === 'converter');
+            document.getElementById('tab-analyzer').classList.toggle('active', tabName === 'analyzer');
+        }
+
+        // --- Converter Logic ---
+        function setupConverter() {
+            ui.converter = {
+                fileUpload: document.getElementById('original-file-upload'),
+                fileName: document.getElementById('original-file-name'),
+                loader: document.getElementById('converter-loader'),
+                resultsContainer: document.getElementById('converter-results'),
+                conflictReport: document.getElementById('conflict-report'),
+                conflictList: document.getElementById('conflict-list'),
+                warningReport: document.getElementById('warning-report'),
+                warningList: document.getElementById('warning-list'),
+                downloadAnalysisBtn: document.getElementById('download-analysis-btn'),
+                downloadRosterExcelBtn: document.getElementById('download-roster-excel-btn'),
+            };
+
+            ui.converter.fileUpload.addEventListener('change', handleOriginalFile);
+            ui.converter.downloadAnalysisBtn.addEventListener('click', downloadAnalysisFile);
+            ui.converter.downloadRosterExcelBtn.addEventListener('click', downloadDailyRosterExcelFile);
+        }
+
+        function handleOriginalFile(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            ui.converter.fileName.textContent = `已選擇檔案：${file.name}`;
+            ui.converter.loader.classList.remove('hidden');
+            ui.converter.resultsContainer.classList.add('hidden');
+            ui.converter.conflictReport.classList.add('hidden');
+            ui.converter.warningReport.classList.add('hidden');
+            ui.converter.conflictList.innerHTML = '';
+            ui.converter.warningList.innerHTML = '';
+            converterData = {};
+
+            const reader = new FileReader();
+            reader.onload = e => {
+                try {
+                    const workbook = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+                    converterData = parseOriginalWorkbook(workbook);
+                    
+                    if (converterData.conflicts.length > 0) {
+                        ui.converter.conflictReport.classList.remove('hidden');
+                        ui.converter.conflictList.innerHTML = converterData.conflicts.map(c => `<div>- ${c.date} 班別[${c.shift}]: ${c.doctors.join(', ')}</div>`).join('');
+                    }
+                    if (converterData.warnings.length > 0) {
+                        ui.converter.warningReport.classList.remove('hidden');
+                        ui.converter.warningList.innerHTML = converterData.warnings.map(w => `<div>- ${w}</div>`).join('');
+                    }
+                    
+                    ui.converter.resultsContainer.classList.remove('hidden');
+
+                } catch (err) {
+                    alert(`處理檔案失敗：${err.message}`);
+                    console.error(err);
+                } finally {
+                    ui.converter.loader.classList.add('hidden');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        
+        function parseOriginalWorkbook(workbook) {
+            const VALID_SHIFT_CODES = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'M', 'N', '2Wd', '2Wn']);
+
+            const scheduleSheetName = workbook.SheetNames.find(name => name.includes('班表'));
+            const idSheetName = workbook.SheetNames.find(name => name.includes('姓名以及員工編號對照表'));
+            if (!scheduleSheetName || !idSheetName) throw new Error('找不到必要的工作表 ("班表" and "姓名以及員工編號對照表")');
+
+            const idSheet = workbook.Sheets[idSheetName];
+            const scheduleSheet = workbook.Sheets[scheduleSheetName];
+            
+            const idJson = XLSX.utils.sheet_to_json(idSheet, {header: 1});
+            const nameIdMap = new Map();
+            idJson.slice(1).forEach(row => {
+                if(row[0] && row[1]) nameIdMap.set(String(row[0]).trim(), String(row[1]).trim());
+            });
+
+            const scheduleJson = XLSX.utils.sheet_to_json(scheduleSheet, { header: 1, defval: null });
+            
+            const schedule = {};
+            const conflicts = [];
+            const warnings = [];
+            
+            const headerRowIndex = scheduleJson.findIndex(row => String(row[1]).trim() === '醫師');
+            if (headerRowIndex === -1) throw new Error('在"班表"中找不到 "醫師" 標頭列');
+            const headerRow = scheduleJson[headerRowIndex];
+
+            const firstDateRowIndex = scheduleJson.findIndex((row, index) => {
+                if (index <= headerRowIndex) return false;
+                const cell = row[0];
+                return cell instanceof Date || (typeof cell === 'number' && cell > 40000);
+            });
+            if (firstDateRowIndex === -1) throw new Error('在"班表"中找不到任何日期');
+            
+            const mainDoctorCols = [];
+            const supportCols = [];
+            const individualCols = {};
+            const processedSupportIndices = new Set();
+
+            for (let index = 2; index < headerRow.length; index++) {
+                const header = headerRow[index];
+                if (!header || processedSupportIndices.has(index)) continue;
+                const h = String(header).trim();
+
+                if (h === '斗六支援') {
+                    supportCols.push({ shiftIndex: index, nameIndex: index + 1 });
+                    processedSupportIndices.add(index);
+                    processedSupportIndices.add(index + 1);
+                } else if (['M', 'N', '虎白', '虎夜'].includes(h)) {
+                    let shiftCode = h;
+                    if (h === '虎白') shiftCode = 'E';
+                    if (h === '虎夜') shiftCode = 'F';
+                    individualCols[index] = shiftCode;
+                } else if (nameIdMap.has(h)) {
+                     mainDoctorCols.push({ name: h, index: index });
+                }
+            }
+
+            const addShift = (dateStr, shiftCode, doctorName) => {
+                if (!dateStr || !shiftCode || !doctorName || String(doctorName).trim() === '') return;
+                const d = String(doctorName).trim();
+                const s = String(shiftCode).trim();
+                if (!schedule[dateStr]) schedule[dateStr] = {};
+
+                const doctors = d.split(/[+,、]/).map(n => n.trim()).filter(Boolean);
+                const rawShifts = s.split(/[+,、]/).map(n => n.trim()).filter(Boolean);
+                const shifts = rawShifts.filter(sh => VALID_SHIFT_CODES.has(sh) || sh === 'G+2Wd');
+
+                shifts.forEach(shift => {
+                    const subShifts = shift === 'G+2Wd' ? ['G', '2Wd'] : [shift];
+                    subShifts.forEach(subShift => {
+                         doctors.forEach(doctor => {
+                            const existingDoctor = schedule[dateStr][subShift];
+                            if (existingDoctor && existingDoctor !== doctor) {
+                                let conflictEntry = conflicts.find(c => c.date === dateStr && c.shift === subShift);
+                                if (conflictEntry) {
+                                    if (!conflictEntry.doctors.includes(doctor)) conflictEntry.doctors.push(doctor);
+                                } else {
+                                    conflicts.push({ date: dateStr, shift: subShift, doctors: [existingDoctor, doctor] });
+                                }
+                            } else {
+                                schedule[dateStr][subShift] = doctor;
+                            }
+                        });
+                    });
+                });
+            };
+
+            for (let i = firstDateRowIndex; i < scheduleJson.length; i++) {
+                const row = scheduleJson[i];
+                let date = row[0];
+                if (!date) continue;
+                
+                let dateObj;
+                 if (date instanceof Date) { dateObj = date; } 
+                 else if (typeof date === 'number') { dateObj = new Date(Math.round((date - 25569) * 86400 * 1000)); }
+                 else { continue; } 
+                
+                if (isNaN(dateObj.getTime())) continue;
+                const dateStr = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
+
+                mainDoctorCols.forEach(col => addShift(dateStr, row[col.index], col.name));
+                supportCols.forEach(pair => addShift(dateStr, row[pair.shiftIndex], row[pair.nameIndex]));
+                for (const colIndex in individualCols) {
+                    addShift(dateStr, individualCols[colIndex], row[colIndex]);
+                }
+            }
+
+            const allDoctors = new Set();
+            Object.values(schedule).forEach(day => Object.values(day).forEach(name => {
+                if(name) allDoctors.add(name);
+            }));
+
+            const doctorList = Array.from(allDoctors).map(name => {
+                const id = nameIdMap.get(name);
+                if (!id) warnings.push(`醫師 "${name}" 在對照表中找不到員工編號。`);
+                return { name, id: id || `查無編號_${name}` };
+            });
+
+            return { schedule, conflicts, warnings, doctors: doctorList };
+        }
+
+        function downloadAnalysisFile() {
+            if (!converterData.schedule) { alert("沒有可下載的資料。"); return; }
+            const { schedule, doctors } = converterData;
+            doctors.sort((a,b) => (a.name > b.name) ? 1 : -1);
+
+            const header = ['日期', ...doctors.map(d => `${d.name}/${d.id}`)];
+            const dataRows = [header];
+
+            const dates = Object.keys(schedule).sort();
+            dates.forEach(date => {
+                const row = [new Date(date)];
+                doctors.forEach(doc => {
+                    let shiftsForDoc = [];
+                    for (const shift in schedule[date]) {
+                        if (schedule[date][shift] === doc.name) {
+                            shiftsForDoc.push(shift);
+                        }
+                    }
+                    if (shiftsForDoc.includes('2Wd') && shiftsForDoc.includes('2Wn')) {
+                        shiftsForDoc = shiftsForDoc.filter(s => s !== '2Wd' && s !== '2Wn');
+                        shiftsForDoc.push('2W');
+                    }
+                    row.push(shiftsForDoc.join('+'));
+                });
+                dataRows.push(row);
+            });
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.aoa_to_sheet(dataRows);
+            ws['!cols'] = [{wch: 10}, ...doctors.map(d => ({wch: d.name.length * 2 + (d.id ? d.id.length : 10) + 2}))];
+            XLSX.utils.book_append_sheet(wb, ws, '轉換後的班表');
+            const monthStr = dates[0] ? dates[0].substring(0, 7) : 'UnknownMonth';
+            XLSX.writeFile(wb, `分析用班表格式-${monthStr}.xlsx`);
+        }
+        
+        function downloadDailyRosterExcelFile() {
+            if (!converterData.schedule) { alert("沒有可下載的資料。"); return; }
+            const { schedule } = converterData;
+            const dates = Object.keys(schedule).sort();
+            if (dates.length === 0) { alert("班表中沒有有效日期。"); return; }
+            
+            const rosterGroups = {
+                '斗六': [
+                    { code: 'A', name: '白班 A', time: '8-20' }, { code: 'B', name: '白班 B', time: '8-20' },
+                    { code: 'G', name: '白班 G', time: '8-20' }, { code: 'C', name: '夜班 C', time: '20-8' },
+                    { code: 'D', name: '夜班 D', time: '20-8' }, { code: 'H', name: '假日夜 H', time: '20-8' },
+                    { code: 'M', name: '小夜 M', time: '14-24/20' }
+                ],
+                '虎尾': [
+                    { code: 'E', name: '虎尾白班 E', time: '8-20' }, { code: 'F', name: '虎尾夜班 F', time: '20-8' },
+                    { code: 'N', name: '虎尾小夜 N', time: '14-24/20' }
+                ],
+                '二病房': [
+                    { code: '2Wd', name: '二病房白班', time: '8-20' }, { code: '2Wn', name: '二病房夜班', time: '20-8' }
+                ]
+            };
+
+            const wb = XLSX.utils.book_new();
+            
+            const weeks = [];
+            let currentWeek = [];
+            const firstDate = new Date(dates[0] + 'T00:00:00');
+            const dayOfWeekOfFirstDate = (firstDate.getDay() || 7) - 1; 
+
+            for (let i = 0; i < dayOfWeekOfFirstDate; i++) {
+                currentWeek.push(null);
+            }
+
+            dates.forEach(dateStr => {
+                const date = new Date(dateStr + 'T00:00:00');
+                currentWeek.push(date);
+                if (date.getDay() === 0) {
+                    weeks.push(currentWeek);
+                    currentWeek = [];
+                }
+            });
+
+            if (currentWeek.length > 0) {
+                while (currentWeek.length < 7) {
+                    currentWeek.push(null);
+                }
+                weeks.push(currentWeek);
+            }
+            
+            for (const location in rosterGroups) {
+                const sheetName = `${location}日曆班表`;
+                const shifts = rosterGroups[location];
+                const sheetData = [];
+                
+                const firstDateObj = new Date(dates[0] + 'T00:00:00');
+                const title = `${firstDateObj.getFullYear()}年${firstDateObj.getMonth() + 1}月 ${location}急診醫師值勤表`;
+                sheetData.push([title]);
+                sheetData.push([]);
+
+                weeks.forEach(week => {
+                    const dateRow = ['日期', '時間'];
+                    const weekdayRow = ['', ''];
+                    let hasDatesInWeek = false;
+
+                    const weekDayNames = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+                    
+                    week.forEach((date, index) => {
+                        if (date) {
+                            hasDatesInWeek = true;
+                            dateRow.push(date.getDate());
+                            weekdayRow.push(weekDayNames[index]);
+                        } else {
+                            dateRow.push('');
+                            weekdayRow.push(weekDayNames[index]);
+                        }
+                    });
+                    
+                    if(!hasDatesInWeek) return;
+
+                    sheetData.push(dateRow);
+                    sheetData.push(weekdayRow);
+                    
+                    shifts.forEach(shiftInfo => {
+                        const shiftRow = [shiftInfo.name, shiftInfo.time];
+                        week.forEach(date => {
+                             if (date) {
+                                 const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+                                 const doctor = (schedule[dateStr] && schedule[dateStr][shiftInfo.code]) ? schedule[dateStr][shiftInfo.code] : '';
+                                 shiftRow.push(doctor);
+                             } else {
+                                 shiftRow.push('');
+                             }
+                        });
+                        sheetData.push(shiftRow);
+                    });
+                    sheetData.push([]);
+                });
+
+                const ws = XLSX.utils.aoa_to_sheet(sheetData);
+                const merges = [];
+                sheetData.forEach((row, index) => {
+                    if(row.length === 1 && row[0] === title) {
+                         merges.push({ s: { r: index, c: 0 }, e: { r: index, c: 8 } });
+                    }
+                });
+                ws['!merges'] = merges;
+                ws['!cols'] = [{wch: 15}, {wch: 12}, {wch:10}, {wch:10}, {wch:10}, {wch:10}, {wch:10}, {wch:10}, {wch:10}];
+                XLSX.utils.book_append_sheet(wb, ws, sheetName);
+            }
+            const monthStr = dates[0].substring(0, 7);
+            XLSX.writeFile(wb, `人員日曆班表-${monthStr}.xlsx`);
+        }
+
+
+        // --- Analyzer Logic (v9.2) ---
+        (function(exports) {
+            let parsedSchedule = null;
+            const LOCAL_STORAGE_KEY = 'erScheduleRates_v9_analyzer';
+            const CODE_TO_SHIFT_TYPE = { 'A': '斗六白班', 'B': '斗六白班', 'G': '斗六白班', 'C': '斗六夜班', 'D': '斗六夜班', 'H': '斗六夜班', 'M': '斗六小夜班', 'E': '虎尾白班', 'F': '虎尾夜班', 'N': '虎尾小夜班', '2Wd': '二病房白班', '2Wn': '二病房夜班' };
+            const ALL_SHIFT_CATEGORIES = [ '平日斗六白班', '假日斗六白班', '平日斗六夜班', '假日斗六夜班', '平日斗六小夜班', '假日斗六小夜班', '平日虎尾白班', '假日虎尾白班', '平日虎尾夜班', '假日虎尾夜班', '平日虎尾小夜班', '假日虎尾小夜班', '平日二病房白班', '假日二病房白班', '平日二病房夜班', '假日二病房夜班' ];
+
+            function handleFile(event) {
+                const file = event.target.files[0]; if (!file) return;
+                resetUI();
+                ui.analyzer.fileNameDisplay.textContent = `已選擇檔案：${file.name}`;
+                ui.analyzer.loader.classList.remove('hidden');
+
+                const reader = new FileReader();
+                reader.onload = e => {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                        const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: null });
+                        if (jsonData.length < 2) throw new Error('班表檔案格式不符。');
+                        parsedSchedule = parseScheduleData(jsonData);
+                        renderDoctorSelector(parsedSchedule.doctors);
+                        renderHolidaySelector(parsedSchedule.dates);
+                        loadRatesFromLocalStorage();
+                        ui.analyzer.uploadStep.classList.add('hidden');
+                        ui.analyzer.configStep.classList.remove('hidden');
+                    } catch (err) { handleError(`處理檔案失敗：${err.message}`); } 
+                    finally { ui.analyzer.loader.classList.add('hidden'); }
+                };
+                reader.readAsArrayBuffer(file);
+            }
+
+            function generateReport(isTaxReport = false) {
+                if (!parsedSchedule) { handleError('請先上傳班表檔案。'); return; }
+                ui.analyzer.loader.classList.remove('hidden');
+                ui.analyzer.errorMessage.textContent = '';
+                setTimeout(() => {
+                    try {
+                        const settings = getCalculationSettings();
+                        saveRatesToLocalStorage(settings.rates);
+                        const analysisResult = processData(parsedSchedule, settings);
+                        if(isTaxReport) {
+                            createAndDownloadTaxExcel(analysisResult, parsedSchedule, settings);
+                        } else {
+                            createAndDownloadExcel(analysisResult, parsedSchedule, settings);
+                        }
+                    } catch (err) { 
+                        handleError(`產生報表失敗：${err.message}`);
+                        console.error(err);
+                    } 
+                    finally { ui.analyzer.loader.classList.add('hidden'); }
+                }, 50);
+            }
+            function parseScheduleData(data) {
+                const headerRow = data[0]; const doctors = [];
+                for (let i = 1; i < headerRow.length; i++) {
+                    const docInfo = String(headerRow[i] || '').trim();
+                    if (docInfo && docInfo.includes('/')) {
+                        const [name, id] = docInfo.split('/');
+                        doctors.push({ name: name.trim(), id: id.trim(), index: i });
+                    }
+                }
+                if (doctors.length === 0) throw new Error('第一列找不到任何 "姓名/員工編號" 格式的醫師資訊。');
+                const dates = []; const schedule = [];
+                for (let i = 1; i < data.length; i++) {
+                    const row = data[i]; const dateValue = row[0]; if (!dateValue) continue;
+                    let dateObj;
+                    if (dateValue instanceof Date) { dateObj = dateValue; }
+                    else if (typeof dateValue === 'number') { dateObj = new Date(Math.round((dateValue - 25569) * 86400 * 1000)); }
+                    else { dateObj = new Date(dateValue); }
+                    if (isNaN(dateObj.getTime())) continue;
+                    const yyyymmdd = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
+                    dates.push({ full: yyyymmdd, day: dateObj.getDate(), weekday: dateObj.getDay() });
+                    const daySchedule = { date: yyyymmdd };
+                    doctors.forEach(doc => { daySchedule[doc.id] = row[doc.index] ? String(row[doc.index]).trim() : null; });
+                    schedule.push(daySchedule);
+                }
+                if (dates.length === 0) throw new Error('第一欄找不到任何有效日期。');
+                return { doctors, dates, schedule };
+            }
+            function getCalculationSettings() {
+                const settings = { doctorStatuses: {}, holidays: new Set(), rates: {} };
+                ui.analyzer.doctorContainer.querySelectorAll('.doctor-status-item').forEach(item => {
+                    const id = item.dataset.id;
+                    const select = item.querySelector('select');
+                    settings.doctorStatuses[id] = select.value;
+                });
+                ui.analyzer.holidayContainer.querySelectorAll('input:checked').forEach(cb => settings.holidays.add(cb.dataset.date));
+                ui.analyzer.rateInputs.forEach(input => {
+                    const value = parseFloat(input.value);
+                    settings.rates[input.dataset.rateKey] = isNaN(value) ? 0 : value;
+                });
+                return settings;
+            }
+            function processData({ doctors, schedule }, settings) {
+                const results = {};
+                ALL_SHIFT_CATEGORIES.forEach(sheet => results[sheet] = {});
+
+                schedule.forEach(daySchedule => {
+                    const date = daySchedule.date;
+                    const isHoliday = settings.holidays.has(date);
+                    const dayOfMonth = new Date(date + 'T12:00:00Z').getDate();
+                    doctors.forEach(doc => {
+                        const shiftCell = daySchedule[doc.id];
+                        if (!shiftCell) return;
+                        const shiftCodes = shiftCell.includes('+') ? shiftCell.split('+').map(s => s.trim()) : [shiftCell];
+                        shiftCodes.forEach(code => {
+                            let actualShifts = [];
+                            if (code === '2W') actualShifts = ['二病房白班', '二病房夜班'];
+                            else {
+                                const shiftType = CODE_TO_SHIFT_TYPE[code];
+                                if (shiftType) actualShifts.push(shiftType);
+                            }
+                            actualShifts.forEach(shiftType => {
+                                const category = `${isHoliday ? '假日' : '平日'}${shiftType}`;
+                                if (!results[category]) return;
+                                if (!results[category][doc.id]) {
+                                    results[category][doc.id] = { name: doc.name, dates: [], count: 0, originalDates: [] };
+                                }
+                                results[category][doc.id].dates.push(dayOfMonth);
+                                results[category][doc.id].originalDates.push(dayOfMonth);
+                                results[category][doc.id].count++;
+                            });
+                        });
+                    });
+                });
+                
+                const exchangedShifts = {};
+                const priority = [
+                    '平日斗六白班', '平日虎尾白班', '假日斗六白班', '假日虎尾白班', '平日斗六夜班', '平日虎尾夜班', 
+                    '假日斗六夜班', '假日虎尾夜班', '平日斗六小夜班', '假日斗六小夜班', '平日虎尾小夜班', '假日虎尾小夜班'
+                ];
+
+                doctors.forEach(doc => {
+                    if (settings.doctorStatuses[doc.id] !== '專任主治醫師') return;
+
+                    let allShifts = [];
+                    let totalShiftCount = 0;
+                    
+                    priority.forEach(category => {
+                        if (results[category] && results[category][doc.id]) {
+                            totalShiftCount += results[category][doc.id].count;
+                            results[category][doc.id].dates.forEach(date => {
+                                allShifts.push({ category, date });
+                            });
+                        }
+                    });
+
+                    if (totalShiftCount > 15) {
+                        allShifts.sort((a, b) => {
+                            const priorityA = priority.indexOf(a.category);
+                            const priorityB = priority.indexOf(b.category);
+                            if (priorityA !== priorityB) return priorityA - priorityB;
+                            return a.date - b.date;
+                        });
+
+                        const shiftsToExchange = allShifts.slice(0, totalShiftCount - 15);
+                        exchangedShifts[doc.id] = { name: doc.name, shifts: [] };
+
+                        shiftsToExchange.forEach(shift => {
+                            exchangedShifts[doc.id].shifts.push(shift);
+                            
+                            const originalCategoryData = results[shift.category][doc.id];
+                            const dateIndex = originalCategoryData.dates.indexOf(shift.date);
+                            if (dateIndex > -1) {
+                                originalCategoryData.dates.splice(dateIndex, 1);
+                            }
+                        });
+                    }
+                });
+
+
+                for (const category in results) {
+                    for (const docId in results[category]) {
+                        results[category][docId].count = results[category][docId].dates.length;
+                    }
+                }
+
+                for (const category in results) {
+                    for (const docId in results[category]) {
+                        const data = results[category][docId];
+                        const status = settings.doctorStatuses[docId];
+                        
+                        const isHoliday = category.includes('假日');
+                        const isEvening = category.includes('小夜班');
+                        const isDayShift = category.includes('白班');
+                        let rateKey, rate;
+
+                        if (status === '專任主治醫師') {
+                            if (isEvening) {
+                                const isDouliu = category.includes('斗六');
+                                rateKey = `ft_d_${isHoliday ? 'hd' : 'wd'}_evening`;
+                                if (!isDouliu) rateKey = `ft_h_${isHoliday ? 'hd' : 'wd'}_evening`;
+                                rate = settings.rates[rateKey] || 0;
+                                data.rate = rate; data.totalPay = data.count * rate;
+                            } else {
+                                const shiftTypeForRate = isDayShift ? 'day' : 'night';
+                                rateKey = `ft_${isHoliday ? 'hd' : 'wd'}_${shiftTypeForRate}`;
+                                rate = settings.rates[rateKey] || 0;
+                                if (!isHoliday && isDayShift) { data.hours = data.count * 3; } else { data.hours = data.count * 12; }
+                                data.rate = rate; data.totalPay = data.hours * rate;
+                                const TAX_THRESHOLD = 88501; const TAX_RATE = 0.05;
+                                data.tax = data.totalPay >= TAX_THRESHOLD ? data.totalPay * TAX_RATE : 0;
+                            }
+                        } else {
+                            if (isEvening) {
+                                const isDouliu = category.includes('斗六');
+                                rateKey = `pt_d_${isHoliday ? 'hd' : 'wd'}_evening`;
+                                if (!isDouliu) rateKey = `pt_h_${isHoliday ? 'hd' : 'wd'}_evening`;
+                            } else {
+                                const shiftTypeForRate = isDayShift ? 'day' : 'night';
+                                rateKey = `pt_${isHoliday ? 'hd' : 'wd'}_${shiftTypeForRate}_per_shift`;
+                            }
+                            rate = settings.rates[rateKey] || 0;
+                            data.rate = rate; data.totalPay = data.count * rate;
+                        }
+                    }
+                }
+                
+                for(const docId in exchangedShifts) {
+                    exchangedShifts[docId].shifts.forEach(shift => {
+                        const isHoliday = shift.category.includes('假日');
+                        const isDayShift = shift.category.includes('白班');
+                        const shiftTypeForRate = isDayShift ? 'day' : 'night';
+                        const rateKey = `pt_${isHoliday ? 'hd' : 'wd'}_${shiftTypeForRate}_per_shift`;
+                        shift.rate = settings.rates[rateKey] || 0;
+                        shift.totalPay = shift.rate;
+                    });
+                }
+                
+                return { results, exchangedShifts };
+            }
+            function createAndDownloadExcel({results, exchangedShifts}, scheduleData, settings) {
+                const { doctors, dates } = scheduleData;
+                const wb = XLSX.utils.book_new(); 
+                const month = dates[0].full.substring(0, 7);
+                const year = dates[0].full.substring(0, 4);
+                const monthNum = dates[0].full.substring(5, 7);
+                const signatureRow = [null, null, null, null, "製表:", null, "主管:", null];
+
+                const createSheet = (dataWithHeaders, colSpan, titleOverride) => {
+                    const finalTitle = titleOverride ? `${year}年${monthNum}月 ${titleOverride}` : `${year}年${monthNum}月 急診醫學部主治醫師 值勤費總表`;
+                    
+                    const dataForSheet = [
+                        [finalTitle],
+                        dataWithHeaders[0],
+                        ...dataWithHeaders.slice(1)
+                    ];
+
+                    dataForSheet.push([]);
+                    dataForSheet.push(signatureRow);
+
+                    const ws = XLSX.utils.aoa_to_sheet(dataForSheet);
+                    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: colSpan } }];
+                    return ws;
+                };
+
+                const extractNumericId = (id) => { const match = String(id).match(/\d+/); return match ? parseInt(match[0], 10) : 0; };
+                
+                let doctorTotals = {};
+                doctors.forEach(doc => {
+                    doctorTotals[doc.id] = { name: doc.name, total: 0 };
+                });
+
+                for (const category in results) {
+                   for (const docId in results[category]) {
+                        doctorTotals[docId].total += results[category][docId].totalPay || 0;
+                   }
+                }
+                for (const docId in exchangedShifts) {
+                    exchangedShifts[docId].shifts.forEach(s => doctorTotals[docId].total += s.totalPay || 0);
+                }
+
+                let fullTimeTotalData = [['職別', '員工編號', '姓名', '金額總計']];
+                Object.keys(doctorTotals).filter(id => settings.doctorStatuses[id] === '專任主治醫師').sort((a,b) => extractNumericId(a) - extractNumericId(b)).forEach(id => {
+                    fullTimeTotalData.push(['主治醫師', id, doctorTotals[id].name, doctorTotals[id].total]);
+                });
+                
+                if(fullTimeTotalData.length > 1) {
+                    const ws = createSheet(fullTimeTotalData, 3, '急診醫學部 專任主治醫師執勤費總表');
+                    ws['!cols'] = [{wch:15},{wch:15},{wch:15},{wch:15}];
+                    XLSX.utils.book_append_sheet(wb, ws, '專任醫師總表');
+                }
+
+                if (Object.keys(exchangedShifts).length > 0) {
+                    let exchangedDataWithHeader = [['員編', '姓名', '值勤日期', '值勤班種', '金額小計']];
+                    let grandTotal = 0;
+                    Object.keys(exchangedShifts).sort((a,b) => extractNumericId(a) - extractNumericId(b)).forEach(docId => {
+                        let docTotal = 0;
+                        exchangedShifts[docId].shifts.forEach(shift => {
+                            exchangedDataWithHeader.push([docId, exchangedShifts[docId].name, shift.date, `${shift.category} (第16班起)`, shift.totalPay]);
+                            docTotal += shift.totalPay;
+                        });
+                        exchangedDataWithHeader.push([null, null, null, '總金額', docTotal]);
+                        grandTotal += docTotal;
+                    });
+                     exchangedDataWithHeader.push([]);
+                     exchangedDataWithHeader.push([null, null, null, '總計', grandTotal]);
+                    const ws = createSheet(exchangedDataWithHeader, 4, '急診醫學部主治醫師 第16班起 值勤費');
+                    ws['!cols'] = [{wch:15},{wch:15},{wch:15},{wch:30},{wch:15}];
+                    XLSX.utils.book_append_sheet(wb, ws, '第16班起');
+                }
+                
+                const combinedSheets = {
+                    '斗六小夜班總表': { cats: ['平日斗六小夜班', '假日斗六小夜班'], title: '斗六院區急診 小夜班 值班費' },
+                    '虎尾日夜班總表': { cats: ['平日虎尾白班', '假日虎尾白班', '平日虎尾夜班', '假日虎尾夜班'], title: '虎尾院區急診 日夜班 值班費' },
+                    '虎尾小夜班總表': { cats: ['平日虎尾小夜班', '假日虎尾小夜班'], title: '虎尾院區急診 小夜班 值班費' }
+                };
+
+                for(const sheetName in combinedSheets) {
+                    const isTimeBased = sheetName === '虎尾日夜班總表';
+                    const headers = isTimeBased
+                        ? ['員工編號', '姓名', '班別', '值勤日期', '上班次數', '時數', '元/時', '值班費小計', '總金額']
+                        : ['員工編號', '姓名', '班別', '值勤日期', '上班次數', '單價', '值班費小計', '總金額'];
+
+                    let sheetRows = [headers];
+                    const merges = [];
+                    
+                    let docCombined = {};
+                     combinedSheets[sheetName].cats.forEach(category => {
+                        if(results[category]) {
+                            for (const docId in results[category]) {
+                                if (!docCombined[docId]) {
+                                    docCombined[docId] = {
+                                        name: results[category][docId].name,
+                                        shifts: {},
+                                        grandTotal: 0
+                                    };
+                                }
+                                const data = results[category][docId];
+                                if (data.originalDates.length > 0) {
+                                    let subTotal;
+                                    let hours = null;
+                                    if(isTimeBased) {
+                                        const isHoliday = category.includes('假日');
+                                        const isDayShift = category.includes('白班');
+                                        if (!isHoliday && isDayShift) { hours = data.originalDates.length * 3; } else { hours = data.originalDates.length * 12; }
+                                        subTotal = hours * data.rate;
+                                    } else {
+                                        subTotal = data.originalDates.length * data.rate;
+                                    }
+                                     docCombined[docId].shifts[category] = {
+                                        dates: data.originalDates.sort((a,b) => a-b),
+                                        count: data.originalDates.length,
+                                        rate: data.rate,
+                                        hours: hours,
+                                        subtotal: subTotal
+                                    };
+                                    docCombined[docId].grandTotal += subTotal;
+                                }
+                            }
+                        }
+                    });
+
+                    let currentRowIndex = 1; 
+                    Object.keys(docCombined).sort((a,b) => extractNumericId(a) - extractNumericId(b)).forEach(docId => {
+                        const docData = docCombined[docId];
+                        const shiftCategories = Object.keys(docData.shifts);
+                        const numRowsForDoc = shiftCategories.length;
+
+                        if (numRowsForDoc > 0) {
+                             const startRow = currentRowIndex + 1;
+                            shiftCategories.forEach((category, index) => {
+                                const shiftData = docData.shifts[category];
+                                let row = [];
+                                if(isTimeBased) {
+                                    row = [
+                                        index === 0 ? docId : null,
+                                        index === 0 ? docData.name : null,
+                                        category,
+                                        shiftData.dates.join(','),
+                                        shiftData.count,
+                                        shiftData.hours,
+                                        shiftData.rate,
+                                        shiftData.subtotal,
+                                        index === 0 ? docData.grandTotal : null,
+                                    ];
+                                } else {
+                                     row = [
+                                        index === 0 ? docId : null,
+                                        index === 0 ? docData.name : null,
+                                        category,
+                                        shiftData.dates.join(','),
+                                        shiftData.count,
+                                        shiftData.rate,
+                                        shiftData.subtotal,
+                                        index === 0 ? docData.grandTotal : null,
+                                    ];
+                                }
+                                sheetRows.push(row);
+                            });
+
+                            if (numRowsForDoc > 1) {
+                                const lastCol = headers.length - 1;
+                                merges.push({ s: { r: startRow, c: 0 }, e: { r: startRow + numRowsForDoc - 1, c: 0 } });
+                                merges.push({ s: { r: startRow, c: 1 }, e: { r: startRow + numRowsForDoc - 1, c: 1 } });
+                                merges.push({ s: { r: startRow, c: lastCol }, e: { r: startRow + numRowsForDoc - 1, c: lastCol } });
+                            }
+                            currentRowIndex += numRowsForDoc;
+                        }
+                    });
+
+                     if (sheetRows.length > 1) {
+                         const ws = createSheet(sheetRows, headers.length - 1, combinedSheets[sheetName].title);
+                         ws['!merges'] = (ws['!merges'] || []).concat(merges);
+                         ws['!cols'] = headers.map(h => ({wch: 15}));
+                         XLSX.utils.book_append_sheet(wb, ws, sheetName);
+                     }
+                }
+                
+                let systemPartTimeData = [['姓名', '值勤班種', '值勤日期', '值班費小計']];
+                let systemPartTimeTotals = {};
+                doctors.forEach(doc => {
+                    if(settings.doctorStatuses[doc.id] === '體系內兼任主治醫師') {
+                        systemPartTimeTotals[doc.id] = { name: doc.name, shifts: [], grandTotal: 0};
+                    }
+                });
+                for(const category in results) {
+                    for(const docId in results[category]){
+                        if(systemPartTimeTotals[docId]) {
+                            const data = results[category][docId];
+                            if(data.count > 0) {
+                                systemPartTimeTotals[docId].shifts.push({
+                                    category: category,
+                                    dates: data.dates.join(','),
+                                    totalPay: data.totalPay
+                                });
+                                systemPartTimeTotals[docId].grandTotal += data.totalPay;
+                            }
+                        }
+                    }
+                }
+                 Object.keys(systemPartTimeTotals).sort((a,b) => extractNumericId(a) - extractNumericId(b)).forEach(docId => {
+                     const docData = systemPartTimeTotals[docId];
+                     docData.shifts.forEach(s => {
+                         systemPartTimeData.push([docData.name, s.category, s.dates, s.totalPay]);
+                     });
+                     systemPartTimeData.push([null, null, "值班費總金額", docData.grandTotal]);
+                     systemPartTimeData.push([]);
+                 });
+
+                 if(systemPartTimeData.length > 1) {
+                     const ws = createSheet(systemPartTimeData, 3, '體系內兼任主治醫師 值勤費');
+                      ws['!cols'] = [{wch:15},{wch:30},{wch:20},{wch:15}];
+                     XLSX.utils.book_append_sheet(wb, ws, '體系內兼任醫師總表');
+                 }
+
+                const otherDoctors = doctors.filter(doc => ['院內支援醫師', '一般兼任醫師'].includes(settings.doctorStatuses[doc.id]));
+                otherDoctors.sort((a, b) => extractNumericId(a.id) - extractNumericId(b.id));
+                otherDoctors.forEach(doc => {
+                    const headers = ['員工編號', '姓名', '值勤班別', '值勤日期', '上班次數', '元/次', '值班費小計'];
+                    const doctorSheetData = [headers];
+                    ALL_SHIFT_CATEGORIES.forEach(sheetName => {
+                        if (results[sheetName] && results[sheetName][doc.id]) {
+                            const d = results[sheetName][doc.id];
+                            if(d.count > 0) {
+                                d.dates.sort((a, b) => a - b);
+                                const row = [doc.id, doc.name, sheetName, d.dates.join(', '), d.count, d.rate, d.totalPay];
+                                doctorSheetData.push(row);
+                            }
+                        }
+                    });
+                    if (doctorSheetData.length > 1) {
+                        const ws = createSheet(doctorSheetData, 6, `${doc.name} 醫師值勤費`);
+                        ws['!cols'] = headers.map(h => ({ wch: h.length > 10 ? 20 : 15 }));
+                        const safeSheetName = `${doc.name} (${doc.id})`.replace(/[*?:\\/[]/g, '_');
+                        XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+                    }
+                });
+
+                ALL_SHIFT_CATEGORIES.forEach(sheetName => {
+                    const isEveningShift = sheetName.includes('小夜班');
+                    const headers = isEveningShift
+                        ? ['員工編號', '姓名', '值勤日期', '上班次數', '元/次', '總金額']
+                        : ['員工編號', '姓名', '值勤日期', '上班次數', '時數', '元/時', '總金額', '所得稅'];
+                    
+                    const sheetData = results[sheetName];
+                    if (!sheetData) return;
+
+                    const output = [headers];
+
+                    const sortedIds = Object.keys(sheetData)
+                        .filter(id => settings.doctorStatuses[id] === '專任主治醫師')
+                        .sort((a, b) => extractNumericId(a) - extractNumericId(b));
+                    
+                    sortedIds.forEach(id => {
+                        const d = sheetData[id];
+                        if (d.count > 0) {
+                            d.dates.sort((a, b) => a - b);
+                            let row = [id, d.name, d.dates.join(', '), d.count];
+                            if (isEveningShift) {
+                                row.push(d.rate, d.totalPay);
+                            } else {
+                                row.push(d.hours, d.rate, d.totalPay, d.tax.toFixed(2));
+                            }
+                            output.push(row);
+                        }
+                    });
+
+                    if (output.length > 1) {
+                        const ws = createSheet(output, headers.length - 1, `急診醫學部主治醫師 ${sheetName} 值勤費`);
+                        ws['!cols'] = headers.map(h => ({ wch: h.length > 10 ? 20 : 15 }));
+                        XLSX.utils.book_append_sheet(wb, ws, sheetName.replace('平日', '平').replace('假日', '假'));
+                    }
+                });
+
+
+                XLSX.writeFile(wb, `急診班表薪資分析報表-${month}.xlsx`);
+            }
+            function createAndDownloadTaxExcel({ results, exchangedShifts }, scheduleData, settings) {
+                const { doctors, dates } = scheduleData;
+                const wb = XLSX.utils.book_new();
+                const year = dates[0].full.substring(0, 4);
+                const monthNum = dates[0].full.substring(5, 7);
+
+                const taxReportDoctors = doctors.filter(doc => 
+                    settings.doctorStatuses[doc.id] === '專任主治醫師' || 
+                    settings.doctorStatuses[doc.id] === '院內支援醫師'
+                );
+
+                const taxReportPriority = [
+                    '平日斗六白班', '平日虎尾白班', '平日二病房白班',
+                    '平日斗六夜班', '平日虎尾夜班', '平日二病房夜班',
+                    '假日斗六白班', '假日虎尾白班', '假日二病房白班',
+                    '平日斗六小夜班', '假日斗六小夜班',
+                    '平日虎尾小夜班', '假日虎尾小夜班',
+                    '假日斗六夜班', '假日虎尾夜班', '假日二病房夜班'
+                ];
+
+
+                taxReportDoctors.forEach(doc => {
+                    let doctorShifts = [];
+
+                    ALL_SHIFT_CATEGORIES.forEach(category => {
+                        if (results[category] && results[category][doc.id]) {
+                            const data = results[category][doc.id];
+                            data.originalDates.forEach(day => {
+                                doctorShifts.push({
+                                    category: category,
+                                    date: new Date(`${year}-${monthNum}-${day}`),
+                                    name: doc.name
+                                });
+                            });
+                        }
+                    });
+                    
+                    if (doctorShifts.length === 0) return;
+
+                    doctorShifts.sort((a, b) => {
+                        const priorityA = taxReportPriority.indexOf(a.category);
+                        const priorityB = taxReportPriority.indexOf(b.category);
+                        if (priorityA !== priorityB) return priorityA - priorityB;
+                        return a.date - b.date;
+                    });
+
+                    const headers = ['班別', '日期', '姓名', '時數', '金額', '時段'];
+                    const title = `${year}年${monthNum}月 ${doc.name}醫師 值勤費所得扣繳明細表`;
+                    const sheetData = [[title], headers];
+                    
+                    doctorShifts.forEach(shift => {
+                        const isHoliday = shift.category.includes('假日');
+                        const isEvening = shift.category.includes('小夜班');
+                        const isDayShift = shift.category.includes('白班');
+                        
+                        let displayHours, amount, timeSlot;
+
+                        if(isEvening) {
+                            if(shift.category === '假斗六小夜班') {
+                                displayHours = 6; timeSlot = '14:00-20:00';
+                            } else if (shift.category === '平斗六小夜班') {
+                                displayHours = 10; timeSlot = '14:00-24:00';
+                            } else {
+                                displayHours = 10; timeSlot = '12:00-22:00';
+                            }
+                        } else if (isDayShift) {
+                            displayHours = 12; timeSlot = '08:00-20:00';
+                        } else {
+                            displayHours = 12; timeSlot = '20:00-08:00';
+                        }
+
+                        if (settings.doctorStatuses[doc.id] === '專任主治醫師') {
+                            if (isEvening) {
+                                 const isDouliu = shift.category.includes('斗六');
+                                 const rateKey = `ft_d_${isHoliday ? 'hd' : 'wd'}_evening`;
+                                 amount = settings.rates[isDouliu ? rateKey : `ft_h_${isHoliday ? 'hd' : 'wd'}_evening`] || 0;
+                            } else {
+                                const calcHours = (isDayShift && !isHoliday) ? 3 : 12;
+                                const shiftTypeForRate = isDayShift ? 'day' : 'night';
+                                const rateKey = `ft_${isHoliday ? 'hd' : 'wd'}_${shiftTypeForRate}`;
+                                const rate = settings.rates[rateKey] || 0;
+                                amount = calcHours * rate;
+                            }
+                        } else { // 院內支援醫師
+                            let rateKey;
+                            if (isEvening) {
+                                const isDouliu = shift.category.includes('斗六');
+                                rateKey = `pt_d_${isHoliday ? 'hd' : 'wd'}_evening`;
+                                if(!isDouliu) rateKey = `pt_h_${isHoliday ? 'hd' : 'wd'}_evening`;
+                            } else {
+                                const shiftTypeForRate = isDayShift ? 'day' : 'night';
+                                rateKey = `pt_${isHoliday ? 'hd' : 'wd'}_${shiftTypeForRate}_per_shift`;
+                            }
+                            amount = settings.rates[rateKey] || 0;
+                        }
+
+                        const formattedDate = `${shift.date.getFullYear()}/${String(shift.date.getMonth() + 1).padStart(2, '0')}/${String(shift.date.getDate()).padStart(2, '0')}`;
+                        sheetData.push([shift.category, formattedDate, shift.name, displayHours, amount, timeSlot]);
+                    });
+                    
+                    const ws = XLSX.utils.aoa_to_sheet(sheetData);
+                    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
+                    ws['!cols'] = headers.map(h => ({wch: 20}));
+                    const safeSheetName = doc.name.replace(/[*?:\\/[]/g, '_');
+                    XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+                });
+
+                if (wb.SheetNames.length > 0) {
+                    const monthStr = dates[0].full.substring(0, 7);
+                    XLSX.writeFile(wb, `所得扣繳明細表-${monthStr}.xlsx`);
+                } else {
+                    alert("沒有專任醫師或院內支援醫師的資料可供產出所得扣繳明細表。");
+                }
+            }
+            function resetUI() {
+                ui.analyzer.fileNameDisplay.textContent = ''; ui.analyzer.configStep.classList.add('hidden');
+                ui.analyzer.doctorContainer.innerHTML = ''; ui.analyzer.holidayContainer.innerHTML = '';
+                ui.analyzer.errorMessage.textContent = ''; ui.analyzer.loader.classList.add('hidden');
+                ui.analyzer.rateInputs.forEach(input => input.value = ''); parsedSchedule = null;
+            }
+            function handleError(message) { console.error(message); ui.analyzer.errorMessage.textContent = message; ui.analyzer.loader.classList.add('hidden'); }
+            function renderDoctorSelector(doctors) {
+                const extractNumericId = (id) => { const match = String(id).match(/\d+/); return match ? parseInt(match[0], 10) : 0; };
+                doctors.sort((a, b) => extractNumericId(a.id) - extractNumericId(b.id));
+                let html = '';
+                doctors.forEach(({ name, id }) => { 
+                    html += `<div class="doctor-status-item flex items-center justify-between p-2 rounded-md hover:bg-gray-100" data-id="${id}">
+                                <span class="text-gray-800">${name} (${id})</span>
+                                <select class="form-select w-48">
+                                    <option value="專任主治醫師">專任主治醫師</option>
+                                    <option value="體系內兼任主治醫師">體系內兼任主治醫師</option>
+                                    <option value="院內支援醫師">院內支援醫師</option>
+                                    <option value="一般兼任醫師" selected>一般兼任醫師</option>
+                                </select>
+                             </div>`;
+                });
+                ui.analyzer.doctorContainer.innerHTML = html;
+            }
+            function renderHolidaySelector(dates) {
+                let html = '';
+                dates.forEach(({ full, day, weekday }) => {
+                    const isWeekend = weekday === 0 || weekday === 6;
+                    html += `<label class="flex items-center space-x-2 p-2 rounded-md ${isWeekend ? 'bg-blue-100' : ''} hover:bg-gray-200 cursor-pointer"><input type="checkbox" data-date="${full}" class="form-checkbox h-5 w-5 text-blue-600 rounded" ${isWeekend ? 'checked' : ''}><span class="text-gray-800">${full}</span></label>`;
+                });
+                ui.analyzer.holidayContainer.innerHTML = html;
+            }
+            function saveRatesToLocalStorage(rates) { try { localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(rates)); } catch (e) { console.warn("無法儲存費率到 LocalStorage:", e); } }
+            function loadRatesFromLocalStorage() {
+                try {
+                    const savedRates = localStorage.getItem(LOCAL_STORAGE_KEY);
+                    if (savedRates) {
+                        const rates = JSON.parse(savedRates);
+                        ui.analyzer.rateInputs.forEach(input => {
+                            const key = input.dataset.rateKey;
+                            if (rates[key] !== undefined && rates[key] !== null) { input.value = rates[key]; }
+                        });
+                    }
+                } catch (e) { console.warn("無法從 LocalStorage 讀取費率:", e); }
+            }
+            exports.handleFile = handleFile;
+            exports.generateReport = generateReport;
+        })(window.analyzerLogic = {});
+
+        function setupAnalyzer() {
+            const placeholder = document.getElementById('analyzer-placeholder');
+            placeholder.innerHTML = `
+            <div id="upload-step-analyzer" class="form-section"> <h2 class="text-xl font-bold text-gray-700 text-center mb-4">步驟一：上傳班表 (分析用格式)</h2> <div class="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg"> <h3 class="font-bold text-blue-800 mb-2">請確認班表格式：</h3> <ul class="list-disc list-inside text-blue-700 space-y-1 text-sm"> <li>第一列 (Row 1) 為醫師資訊，格式為 \`姓名/員工編號\`。</li> <li>第一欄 (Column A) 為日期。</li> </ul> </div> <div class="flex flex-col items-center justify-center"> <label for="file-upload-analyzer" class="cursor-pointer inline-flex items-center justify-center bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-300"> <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg> <span>選擇班表檔案</span> </label> <input id="file-upload-analyzer" type="file" class="hidden" accept=".xlsx, .xls, .csv"> <p id="file-name-analyzer" class="mt-3 text-sm text-gray-500"></p> </div> </div> <div id="config-step-analyzer" class="hidden mt-8 space-y-8"> <div class="form-section"> <h2 class="text-xl font-bold text-gray-700 text-center mb-4">步驟二：指派醫師身份</h2> <div id="doctor-selection-container-analyzer" class="grid grid-auto-fill p-4 bg-gray-50 rounded-lg border max-h-60 overflow-y-auto gap-x-8 gap-y-4"></div> </div> <div class="form-section"> <h2 class="text-xl font-bold text-gray-700 text-center mb-6">步驟三：設定值班費率</h2> <p class="text-center text-sm text-gray-500 -mt-4 mb-6">系統會自動記憶上次輸入的費率</p> <div class="grid md:grid-cols-2 gap-8"> <div id="full-time-rates-analyzer" class="space-y-4 p-4 border rounded-lg"> <h3 class="font-bold text-lg text-center text-blue-700">專任醫師</h3> <h4 class="font-semibold text-gray-600">元 / 時 (不分地點)</h4> <div class="grid grid-cols-2 gap-4"> <label>平日 白班 <input type="number" class="form-input" data-rate-key="ft_wd_day"></label> <label>假日 白班 <input type="number" class="form-input" data-rate-key="ft_hd_day"></label> <label>平日 夜班 <input type="number" class="form-input" data-rate-key="ft_wd_night"></label> <label>假日 夜班 <input type="number" class="form-input" data-rate-key="ft_hd_night"></label> </div> <h4 class="font-semibold text-gray-600 mt-4">元 / 次 (小夜班)</h4> <div class="grid grid-cols-2 gap-4"> <label>平日斗六小夜 <input type="number" class="form-input" data-rate-key="ft_d_wd_evening"></label> <label>假日斗六小夜 <input type="number" class="form-input" data-rate-key="ft_d_hd_evening"></label> <label>平日虎尾小夜 <input type="number" class="form-input" data-rate-key="ft_h_wd_evening"></label> <label>假日虎尾小夜 <input type="number" class="form-input" data-rate-key="ft_h_hd_evening"></label> </div> </div> <div id="part-time-rates-analyzer" class="space-y-4 p-4 border rounded-lg"> <h3 class="font-bold text-lg text-center text-green-700">兼任醫師 (全部為 元 / 次)</h3> <div class="grid grid-cols-2 gap-4"> <label>平日 白班 <input type="number" class="form-input" data-rate-key="pt_wd_day_per_shift"></label> <label>假日 白班 <input type="number" class="form-input" data-rate-key="pt_hd_day_per_shift"></label> <label>平日 夜班 <input type="number" class="form-input" data-rate-key="pt_wd_night_per_shift"></label> <label>假日 夜班 <input type="number" class="form-input" data-rate-key="pt_hd_night_per_shift"></label> <label>平日斗六小夜 <input type="number" class="form-input" data-rate-key="pt_d_wd_evening"></label> <label>假日斗六小夜 <input type="number" class="form-input" data-rate-key="pt_d_hd_evening"></label> <label>平日虎尾小夜 <input type="number" class="form-input" data-rate-key="pt_h_wd_evening"></label> <label>假日虎尾小夜 <input type="number" class="form-input" data-rate-key="pt_h_hd_evening"></label> </div> </div> </div> </div> <div class="form-section"> <h2 class="text-xl font-bold text-gray-700 text-center mb-4">步驟四：確認假日</h2> <p class="text-center text-gray-500 mb-6">系統已自動勾選週六及週日，您可手動修改。</p> <div id="holiday-selection-container-analyzer" class="grid grid-auto-fill p-4 bg-gray-50 rounded-lg border max-h-72 overflow-y-auto gap-2"></div> </div> <div class="text-center mt-8 flex flex-wrap justify-center gap-4"> <button id="generate-report-btn-analyzer" class="bg-green-600 text-white font-bold py-3 px-8 rounded-lg shadow-md hover:bg-green-700 transition-colors duration-300 text-lg"> 產生薪資分析報表 </button> <button id="generate-tax-report-btn-analyzer" class="bg-orange-500 text-white font-bold py-3 px-8 rounded-lg shadow-md hover:bg-orange-600 transition-colors duration-300 text-lg"> 產生所得扣繳明細表 </button> </div> </div> <div id="status-container-analyzer" class="text-center my-6"> <div id="loader-analyzer" class="loader mx-auto hidden"></div> <p id="error-message-analyzer" class="text-red-500 font-semibold"></p> </div>
+            `;
+            
+            ui.analyzer = {
+                fileUpload: document.getElementById('file-upload-analyzer'),
+                fileNameDisplay: document.getElementById('file-name-analyzer'),
+                loader: document.getElementById('loader-analyzer'),
+                errorMessage: document.getElementById('error-message-analyzer'),
+                uploadStep: document.getElementById('upload-step-analyzer'),
+                configStep: document.getElementById('config-step-analyzer'),
+                doctorContainer: document.getElementById('doctor-selection-container-analyzer'),
+                holidayContainer: document.getElementById('holiday-selection-container-analyzer'),
+                generateBtn: document.getElementById('generate-report-btn-analyzer'),
+                generateTaxBtn: document.getElementById('generate-tax-report-btn-analyzer'),
+                rateInputs: document.querySelectorAll('#config-step-analyzer input[type="number"]'),
+            };
+
+            const analyzerLogic = window.analyzerLogic;
+            ui.analyzer.fileUpload.addEventListener('change', analyzerLogic.handleFile);
+            ui.analyzer.generateBtn.addEventListener('click', () => analyzerLogic.generateReport(false));
+            ui.analyzer.generateTaxBtn.addEventListener('click', () => analyzerLogic.generateReport(true));
+        }
+
+        // --- Initialization ---
+        document.addEventListener('DOMContentLoaded', () => {
+            setupConverter();
+            setupAnalyzer();
+        });
+    </script>
+</body>
+</html>
+
